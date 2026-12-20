@@ -190,7 +190,11 @@ final class TableEditor
             foreach ($index->getIndexedColumns() as $column) {
                 $columnName = $column->getColumnName();
                 if ($this->namesEqual($columnName, $oldColumnName)) {
-                    $columns[] = new Index\IndexedColumn($newColumnName, $column->getLength());
+                    $columns[] = new Index\IndexedColumn(
+                        $newColumnName,
+                        $column->getLength(),
+                        $column->getOptions(),
+                    );
                     $modified  = true;
                 } else {
                     $columns[] = $column;
@@ -201,6 +205,7 @@ final class TableEditor
                 $this->indexes->modify($index->getObjectName(), static function (Index $index) use ($columns): Index {
                     return $index->edit()
                         ->setColumns(...$columns)
+                        ->setOrigin($index->getOrigin())
                         ->create();
                 });
             }
@@ -246,6 +251,7 @@ final class TableEditor
             static function (UniqueConstraint $constraint, array $columnNames): UniqueConstraint {
                 return $constraint->edit()
                     ->setColumnNames(...$columnNames)
+                    ->setOrigin($constraint->getOrigin())
                     ->create();
             },
         );

@@ -23,6 +23,7 @@ use Doctrine\DBAL\Schema\Metadata\TableColumnMetadataRow;
 use Doctrine\DBAL\Schema\Metadata\TableMetadataRow;
 use Doctrine\DBAL\Schema\Metadata\UniqueConstraintColumnMetadataRow;
 use Doctrine\DBAL\Schema\Metadata\ViewMetadataRow;
+use Doctrine\DBAL\Schema\ObjectOrigin;
 use Doctrine\DBAL\Types\Exception\TypesException;
 use Doctrine\DBAL\Types\Types;
 
@@ -159,6 +160,10 @@ final readonly class SQLiteMetadataProvider implements MetadataProvider
     private function createTableColumn(array $row, array $sqlByTableName): TableColumnMetadataRow
     {
         [$tableName, $columnName, $type, $notNull, $defaultExpression] = $row;
+
+        if ($type === '') {
+            $type = 'BLOB';
+        }
 
         $matchResult = preg_match('/^([A-Z\s]+?)(?:\s*\((\d+)(?:,\s*(\d+))?\))?$/i', $type, $matches);
         assert($matchResult === 1);
@@ -340,6 +345,7 @@ final readonly class SQLiteMetadataProvider implements MetadataProvider
                 predicate: null,
                 columnName: $row[3],
                 columnLength: null,
+                origin: ObjectOrigin::DECLARED,
             );
         }
     }
@@ -476,6 +482,7 @@ final readonly class SQLiteMetadataProvider implements MetadataProvider
                 name: $constraintNames[$position] ?? null,
                 columnName: $row[2],
                 isClustered: false,
+                origin: ObjectOrigin::DECLARED,
             );
         }
     }
@@ -811,6 +818,10 @@ SQL,
 
     private function buildTableNamePredicate(string $columnName): string
     {
-        return sprintf("%s NOT IN ('geometry_columns', 'spatial_ref_sys', 'sqlite_sequence')", $columnName);
+        return sprintf(
+            "%s NOT IN ('geometry_columns', 'spatial_ref_sys') AND %s NOT LIKE 'sqlite\\_%%' ESCAPE '\\'",
+            $columnName,
+            $columnName,
+        );
     }
 }

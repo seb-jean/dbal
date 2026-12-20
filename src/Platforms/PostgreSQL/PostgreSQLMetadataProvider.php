@@ -23,6 +23,7 @@ use Doctrine\DBAL\Schema\Metadata\TableColumnMetadataRow;
 use Doctrine\DBAL\Schema\Metadata\TableMetadataRow;
 use Doctrine\DBAL\Schema\Metadata\UniqueConstraintColumnMetadataRow;
 use Doctrine\DBAL\Schema\Metadata\ViewMetadataRow;
+use Doctrine\DBAL\Schema\ObjectOrigin;
 use Doctrine\DBAL\Types\Exception\TypesException;
 
 use function assert;
@@ -373,16 +374,32 @@ final readonly class PostgreSQLMetadataProvider implements MetadataProvider
                    ic.relname,
                    i.indisunique,
                    pg_get_expr(indpred, indrelid),
-                   attname
+                   attname,
+                   con.oid IS NOT NULL,
+                   NULLIF(am.amname, 'btree'),
+                   CASE
+                       WHEN opc.oid IS NULL OR opc.opcdefault THEN NULL
+                       WHEN pg_opclass_is_visible(opc.oid) THEN quote_ident(opc.opcname)
+                       ELSE quote_ident(opcn.nspname) || '.' || quote_ident(opc.opcname)
+                   END
             FROM pg_index i
                      JOIN pg_class AS c ON c.oid = i.indrelid
                      JOIN pg_namespace n ON n.oid = c.relnamespace
                      JOIN pg_class AS ic ON ic.oid = i.indexrelid
+                     JOIN pg_am AS am ON am.oid = ic.relam
                      JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS keys(attnum, ord)
                           ON TRUE
                      JOIN pg_attribute a
                           ON a.attrelid = c.oid
                               AND a.attnum = keys.attnum
+                     LEFT JOIN pg_constraint con
+                               ON con.conindid = i.indexrelid
+                                   AND con.conrelid = c.oid
+                                   AND con.contype = 'u'
+                     LEFT JOIN pg_opclass opc
+                          ON opc.oid = i.indclass[keys.ord::int - 1]
+                     LEFT JOIN pg_namespace opcn
+                          ON opcn.oid = opc.opcnamespace
             WHERE %s
               AND i.indisprimary = false
             ORDER BY n.nspname,
@@ -394,6 +411,12 @@ final readonly class PostgreSQLMetadataProvider implements MetadataProvider
         );
 
         foreach ($this->connection->iterateNumeric($sql, $params) as $row) {
+            if ($row[6]) {
+                $origin = ObjectOrigin::DERIVED;
+            } else {
+                $origin = ObjectOrigin::DECLARED;
+            }
+
             yield new IndexColumnMetadataRow(
                 schemaName: $row[0],
                 tableName: $row[1],
@@ -403,6 +426,9 @@ final readonly class PostgreSQLMetadataProvider implements MetadataProvider
                 predicate: $row[4],
                 columnName: $row[5],
                 columnLength: null,
+                origin: $origin,
+                method: $row[7],
+                columnOptions: $row[8] !== null ? ['opclass' => $row[8]] : [],
             );
         }
     }
@@ -559,6 +585,7 @@ final readonly class PostgreSQLMetadataProvider implements MetadataProvider
                 name: $row[2],
                 columnName: $row[3],
                 isClustered: false,
+                origin: ObjectOrigin::DECLARED,
             );
         }
     }

@@ -8,6 +8,7 @@ use Doctrine\DBAL\Exception;
 use Doctrine\DBAL\Platforms\MySQLPlatform;
 use Doctrine\DBAL\Platforms\SQLitePlatform;
 use Doctrine\DBAL\Schema\Column;
+use Doctrine\DBAL\Schema\Exception\ColumnDoesNotExist;
 use Doctrine\DBAL\Schema\Exception\ForeignKeyDoesNotExist;
 use Doctrine\DBAL\Schema\Exception\IndexDoesNotExist;
 use Doctrine\DBAL\Schema\Exception\InvalidState;
@@ -19,6 +20,7 @@ use Doctrine\DBAL\Schema\Index\IndexType;
 use Doctrine\DBAL\Schema\Name\Identifier;
 use Doctrine\DBAL\Schema\Name\OptionallyQualifiedName;
 use Doctrine\DBAL\Schema\Name\UnqualifiedName;
+use Doctrine\DBAL\Schema\ObjectOrigin;
 use Doctrine\DBAL\Schema\PrimaryKeyConstraint;
 use Doctrine\DBAL\Schema\SchemaException;
 use Doctrine\DBAL\Schema\Table;
@@ -299,6 +301,52 @@ class TableTest extends TestCase
 
         $table->renameColumn('c1', 'c1a');
         self::assertSame(['c1a', 'c2'], $table->getUniqueConstraint('uq_c1_c2')->getColumns());
+    }
+
+    public function testRenameColumnInDerivedIndex(): void
+    {
+        $table = Table::editor()
+            ->setUnquotedName('t')
+            ->setColumns(
+                Column::editor()
+                    ->setUnquotedName('c1')
+                    ->setTypeName(Types::INTEGER)
+                    ->create(),
+            )
+            ->setIndexes(
+                Index::editor()
+                    ->setUnquotedName('idx_c1')
+                    ->setUnquotedColumnNames('c1')
+                    ->setOrigin(ObjectOrigin::DERIVED)
+                    ->create(),
+            )
+            ->create();
+
+        $table->renameColumn('c1', 'c1a');
+        self::assertSame(ObjectOrigin::DERIVED, $table->getIndex('idx_c1')->getOrigin());
+    }
+
+    public function testRenameColumnInDerivedUniqueConstraint(): void
+    {
+        $table = Table::editor()
+            ->setUnquotedName('t')
+            ->setColumns(
+                Column::editor()
+                    ->setUnquotedName('c1')
+                    ->setTypeName(Types::INTEGER)
+                    ->create(),
+            )
+            ->setUniqueConstraints(
+                UniqueConstraint::editor()
+                    ->setUnquotedName('uq_c1')
+                    ->setUnquotedColumnNames('c1')
+                    ->setOrigin(ObjectOrigin::DERIVED)
+                    ->create(),
+            )
+            ->create();
+
+        $table->renameColumn('c1', 'c1a');
+        self::assertSame(ObjectOrigin::DERIVED, $table->getUniqueConstraint('uq_c1')->getOrigin());
     }
 
     public function testColumnsCaseInsensitive(): void
@@ -1844,6 +1892,82 @@ class TableTest extends TestCase
 
         self::assertSame($uniqueConstraints[0], $constraints['fk_d87f7e0c341ce00bad15b1b1']);
         self::assertSame($uniqueConstraints[1], $constraints['fk_d87f7e0cda12812744761484']);
+    }
+
+    public function testDropColumnUsedByUniqueConstraint(): void
+    {
+        $table = Table::editor()
+            ->setUnquotedName('foo')
+            ->setColumns(
+                Column::editor()
+                    ->setUnquotedName('id')
+                    ->setTypeName(Types::INTEGER)
+                    ->create(),
+                Column::editor()
+                    ->setUnquotedName('bar')
+                    ->setTypeName(Types::INTEGER)
+                    ->create(),
+            )
+            ->setUniqueConstraints(
+                UniqueConstraint::editor()
+                    ->setUnquotedColumnNames('bar')
+                    ->create(),
+            )
+            ->create();
+
+        $editor = $table->edit()
+            ->dropColumnByUnquotedName('bar');
+
+        $this->expectException(ColumnDoesNotExist::class);
+
+        $editor->create();
+    }
+
+    public function testEditKeepsUnnamedIndexOnUniqueConstraintColumns(): void
+    {
+        $table = Table::editor()
+            ->setUnquotedName('foo')
+            ->setColumns(
+                Column::editor()
+                    ->setUnquotedName('bar')
+                    ->setTypeName(Types::INTEGER)
+                    ->create(),
+            )
+            ->setUniqueConstraints(
+                UniqueConstraint::editor()
+                    ->setUnquotedColumnNames('bar')
+                    ->create(),
+            )
+            ->setIndexes(
+                Index::editor()
+                    ->setUnquotedColumnNames('bar'),
+            )
+            ->create();
+
+        self::assertCount(1, $table->edit()->create()->getIndexes());
+    }
+
+    public function testAddUniqueIndexKeepsUnnamedIndexOnUniqueConstraintColumns(): void
+    {
+        $table = Table::editor()
+            ->setUnquotedName('foo')
+            ->setColumns(
+                Column::editor()
+                    ->setUnquotedName('bar')
+                    ->setTypeName(Types::INTEGER)
+                    ->create(),
+            )
+            ->setUniqueConstraints(
+                UniqueConstraint::editor()
+                    ->setUnquotedColumnNames('bar')
+                    ->create(),
+            )
+            ->create();
+
+        $table->addIndex(['bar']);
+        $table->addUniqueIndex(['bar'], 'bar_unique');
+
+        self::assertCount(2, $table->getIndexes());
     }
 
     public function testRemoveUniqueConstraint(): void

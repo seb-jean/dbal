@@ -25,6 +25,7 @@ use Doctrine\DBAL\Schema\Identifier;
 use Doctrine\DBAL\Schema\Index;
 use Doctrine\DBAL\Schema\Metadata\MetadataProvider;
 use Doctrine\DBAL\Schema\Name\UnquotedIdentifierFolding;
+use Doctrine\DBAL\Schema\ObjectOrigin;
 use Doctrine\DBAL\Schema\SchemaDiff;
 use Doctrine\DBAL\Schema\Sequence;
 use Doctrine\DBAL\Schema\Table;
@@ -45,6 +46,7 @@ use Doctrine\DBAL\Types\TypeProvider;
 use Doctrine\Deprecations\Deprecation;
 
 use function addcslashes;
+use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_unique;
@@ -234,7 +236,7 @@ abstract class AbstractPlatform
             try {
                 return $this->getVarcharTypeDeclarationSQLSnippet($length);
             } catch (InvalidColumnType $e) {
-                throw InvalidColumnDeclaration::fromInvalidColumnType($column['name'], $e);
+                throw InvalidColumnDeclaration::fromInvalidColumnType($column['name'] ?? null, $e);
             }
         }
 
@@ -257,7 +259,7 @@ abstract class AbstractPlatform
 
             return $this->getBinaryTypeDeclarationSQLSnippet($length);
         } catch (InvalidColumnType $e) {
-            throw InvalidColumnDeclaration::fromInvalidColumnType($column['name'], $e);
+            throw InvalidColumnDeclaration::fromInvalidColumnType($column['name'] ?? null, $e);
         }
     }
 
@@ -987,7 +989,9 @@ abstract class AbstractPlatform
 
         foreach ($table->getIndexes() as $index) {
             if (! $index->isPrimary()) {
-                $options['indexes'][] = $index;
+                if ($index->getOrigin() === ObjectOrigin::DECLARED) {
+                    $options['indexes'][] = $index;
+                }
 
                 continue;
             }
@@ -997,7 +1001,9 @@ abstract class AbstractPlatform
         }
 
         foreach ($table->getUniqueConstraints() as $uniqueConstraint) {
-            $options['uniqueConstraints'][] = $uniqueConstraint;
+            if ($uniqueConstraint->getOrigin() === ObjectOrigin::DECLARED) {
+                $options['uniqueConstraints'][] = $uniqueConstraint;
+            }
         }
 
         if ($createForeignKeys) {
@@ -1295,7 +1301,8 @@ abstract class AbstractPlatform
         }
 
         $query  = 'CREATE ' . $this->getCreateIndexSQLFlags($index) . 'INDEX ' . $name . ' ON ' . $table;
-        $query .= ' (' . implode(', ', $index->getQuotedColumns($this)) . ')' . $this->getPartialIndexSQL($index);
+        $query .= $this->getIndexMethodSQL($index);
+        $query .= ' (' . $this->getIndexedColumnListSQL($index) . ')' . $this->getPartialIndexSQL($index);
 
         return $query;
     }
@@ -1307,6 +1314,58 @@ abstract class AbstractPlatform
     {
         if ($this->supportsPartialIndexes() && $index->hasOption('where')) {
             return ' WHERE ' . $index->getOption('where');
+        }
+
+        return '';
+    }
+
+    /**
+     * Returns the SQL snippet that specifies the index method.
+     *
+     * @throws NotSupported If the platform does not support specifying the index method.
+     */
+    protected function getIndexMethodSQL(Index $index): string
+    {
+        $method = $index->getMethod();
+
+        if ($method === null) {
+            return '';
+        }
+
+        throw NotSupported::new(sprintf('index method "%s"', $method));
+    }
+
+    /**
+     * Returns the SQL snippet that lists the indexed columns, including their platform-specific options.
+     *
+     * @throws NotSupported If an indexed column uses options that are not supported by the platform.
+     */
+    protected function getIndexedColumnListSQL(Index $index): string
+    {
+        $columnOptions = $index->getIndexedColumnOptions();
+        $columns       = [];
+
+        foreach ($index->getQuotedColumns($this) as $position => $column) {
+            $columns[] = $column . $this->getIndexedColumnOptionsSQL($columnOptions[$position] ?? []);
+        }
+
+        return implode(', ', $columns);
+    }
+
+    /**
+     * Returns the SQL snippet that specifies the platform-specific options of an indexed column.
+     *
+     * @param array<string, mixed> $options
+     *
+     * @throws NotSupported If some of the options are not supported by the platform.
+     */
+    protected function getIndexedColumnOptionsSQL(array $options): string
+    {
+        if (count($options) > 0) {
+            throw NotSupported::new(sprintf(
+                'indexed column options "%s"',
+                implode('", "', array_keys($options)),
+            ));
         }
 
         return '';
@@ -1594,11 +1653,17 @@ abstract class AbstractPlatform
     public function getDecimalTypeDeclarationSQL(array $column): string
     {
         if (! isset($column['precision'])) {
-            throw InvalidColumnDeclaration::fromInvalidColumnType($column['name'], ColumnPrecisionRequired::new());
+            throw InvalidColumnDeclaration::fromInvalidColumnType(
+                $column['name'] ?? null,
+                ColumnPrecisionRequired::new(),
+            );
         }
 
         if (! isset($column['scale'])) {
-            throw InvalidColumnDeclaration::fromInvalidColumnType($column['name'], ColumnScaleRequired::new());
+            throw InvalidColumnDeclaration::fromInvalidColumnType(
+                $column['name'] ?? null,
+                ColumnScaleRequired::new(),
+            );
         }
 
         return 'NUMERIC(' . $column['precision'] . ', ' . $column['scale'] . ')';
@@ -1777,7 +1842,8 @@ abstract class AbstractPlatform
         }
 
         return $this->getCreateIndexSQLFlags($index) . 'INDEX ' . $index->getQuotedName($this)
-            . ' (' . implode(', ', $index->getQuotedColumns($this)) . ')' . $this->getPartialIndexSQL($index);
+            . $this->getIndexMethodSQL($index)
+            . ' (' . $this->getIndexedColumnListSQL($index) . ')' . $this->getPartialIndexSQL($index);
     }
 
     /**

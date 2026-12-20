@@ -24,11 +24,13 @@ final readonly class IndexColumnMetadataProcessor
             )
             ->setType($row->getType())
             ->setIsClustered($row->isClustered())
-            ->setPredicate($row->getPredicate());
+            ->setPredicate($row->getPredicate())
+            ->setOrigin($row->getOrigin())
+            ->setMethod($row->getMethod());
     }
 
     public function applyRow(IndexEditor $editor, IndexColumnMetadataRow $row): void
     {
-        $editor->addQuotedColumnName($row->getColumnName(), $row->getColumnLength());
+        $editor->addQuotedColumnName($row->getColumnName(), $row->getColumnLength(), $row->getColumnOptions());
     }
 }
